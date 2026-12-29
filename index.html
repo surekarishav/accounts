@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="My Accounts"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="theme-color" content="#1f3a5f">
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png">
+<title>My Accounts</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.4 system-ui,Segoe UI,Arial,sans-serif;background:#f4f5f7;color:#1c2330}
+header{background:#1f3a5f;color:#fff;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;position:sticky;top:0;z-index:5}
+header h1{font-size:17px;margin:0 12px 0 0}
+nav button{background:#2d4f7c;color:#fff;border:0;padding:7px 11px;border-radius:5px;cursor:pointer;font-size:14px}
+nav button.on{background:#fff;color:#1f3a5f;font-weight:600}
+main{padding:12px;max-width:1000px;margin:auto}
+.card{background:#fff;border-radius:8px;padding:12px;margin-bottom:12px;box-shadow:0 1px 3px #0002}
+h2{font-size:17px;margin:0 0 8px}label{display:block;font-size:12px;color:#556;margin:8px 0 2px}
+input,select,textarea{width:100%;font-size:16px;padding:8px;border:1px solid #bcc3cf;border-radius:5px;font:inherit;background:#fff}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1;min-width:140px}
+button.p{background:#1f7a4d;color:#fff;border:0;padding:9px 16px;border-radius:5px;cursor:pointer;font-size:15px;margin-top:10px}
+button.s{background:#e3e7ee;border:0;padding:6px 10px;border-radius:5px;cursor:pointer}
+button.d{background:#b3261e;color:#fff;border:0;padding:9px 16px;border-radius:5px;cursor:pointer;margin-top:10px}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:5px 6px;border-bottom:1px solid #e3e6ec;text-align:left;vertical-align:top}
+th{background:#eef1f6;font-size:12px;text-transform:uppercase;color:#445}td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+tr.clk{cursor:pointer}tr.clk:hover{background:#f0f5ff}tr.tot td{font-weight:700;border-top:2px solid #99a}
+.dr{color:#1a5fb4}.cr{color:#a3401a}.muted{color:#778;font-size:12px}.err{color:#b3261e;font-weight:600}.ok{color:#1f7a4d;font-weight:600}
+.tiles{display:flex;gap:10px;flex-wrap:wrap}.tile{flex:1;min-width:150px;background:#fff;border-radius:8px;padding:10px;box-shadow:0 1px 3px #0002}
+.tile b{display:block;font-size:20px}.scroll{overflow-x:auto}
+@media print{header,.noprint{display:none!important}body{background:#fff}.card{box-shadow:none}}
+</style></head><body>
+<header><h1>My Accounts</h1><nav id="nav"></nav><span id="st" style="margin-left:auto;font-size:12px"></span><button id="lk" style="display:none;background:#8a2d2d;color:#fff;border:0;padding:7px 11px;border-radius:5px;cursor:pointer">Lock</button></header>
+<main id="main"></main>
+<script>
+/* ============ CORE (no DOM) ============ */
+const GROUPS = {
+ 'Cash':{nat:'A'},'Bank':{nat:'A'},'Debtors (party we sell to / owe us)':{nat:'A',party:1},
+ 'Creditors (party we buy from / we owe)':{nat:'L',party:1},'Loans given (interest receivable)':{nat:'A',party:1},
+ 'Loans taken (interest payable)':{nat:'L',party:1},'Capital':{nat:'L'},'Fixed assets':{nat:'A'},
+ 'Current assets':{nat:'A'},'Loans & advances (asset)':{nat:'A'},'Current liabilities':{nat:'L'},
+ 'Sales':{nat:'I'},'Purchase':{nat:'E'},'Direct income':{nat:'I'},'Indirect income':{nat:'I'},
+ 'Direct expenses':{nat:'E'},'Indirect expenses':{nat:'E'}};
+const MIG={'Other income':'Indirect income','Expenses':'Indirect expenses','Other assets':'Current assets','Other liabilities':'Current liabilities'};
+const G = Object.keys(GROUPS);
+const TYPES = {
+ receipt:{name:'Receipt (money in)',dr:'Received in (Cash / Bank)',cr:'Received from',drG:['Cash','Bank'],crG:null},
+ payment:{name:'Payment (money out)',dr:'Paid to',cr:'Paid from (Cash / Bank)',drG:null,crG:['Cash','Bank']},
+ contra:{name:'Contra (cash <-> bank)',dr:'To (Cash / Bank)',cr:'From (Cash / Bank)',drG:['Cash','Bank'],crG:['Cash','Bank']},
+ sales:{name:'Sales',dr:'Party (buyer)',cr:'Sales account',drG:[G[2],G[4],G[3],'Cash','Bank'],crG:['Sales']},
+ purchase:{name:'Purchase',dr:'Purchase account',cr:'Party (seller)',drG:['Purchase'],crG:[G[3],G[2],'Cash','Bank']},
+ journal:{name:'Journal (adjustment / interest)'}};
+
+let _last=0;function genId(){let t=Date.now()*1000+Math.floor(Math.random()*1000);if(t<=_last)t=_last+1;_last=t;return t;}
+function newDB(){
+ const d={v:2,start:'2026-04-01',next:1,vno:{},del:{},accounts:[],vouchers:[]};
+ [['Cash in hand','Cash'],['Sales','Sales'],['Purchase','Purchase'],['Interest Received','Indirect income'],
+  ['Interest Paid','Indirect expenses'],['Capital Account','Capital']].forEach(a=>addAcct(d,{name:a[0],group:a[1]}));
+ return d;}
+function addAcct(d,a){const x={id:genId(),mod:Date.now(),name:a.name.trim(),group:a.group,open:+a.open||0,rate:+a.rate||0,note:a.note||''};
+ d.accounts.push(x);return x;}
+function acct(d,id){return d.accounts.find(a=>a.id==id);}
+function nat(d,id){return GROUPS[acct(d,id).group].nat;}
+const r2=x=>Math.round((x+Number.EPSILON)*100)/100;
+function addVoucher(d,v){ // v:{type,date,narr,ref,lines:[{acc,dr,cr}]}
+ const sd=r2(v.lines.reduce((s,l)=>s+(+l.dr||0),0)), sc=r2(v.lines.reduce((s,l)=>s+(+l.cr||0),0));
+ if(sd!==sc) throw new Error('Debit '+sd+' and credit '+sc+' do not match');
+ if(!sd) throw new Error('Amount is zero');
+ if(!/^\d{4}-\d\d-\d\d$/.test(v.date)) throw new Error('Date missing');
+ v.lines.forEach(l=>{if(!acct(d,l.acc)) throw new Error('Account missing');});
+ if(v.id&&d.del)delete d.del[v.id];
+ const o={id:v.id||genId(),mod:Date.now(),type:v.type,date:v.date,narr:v.narr||'',ref:v.ref||'',
+  lines:v.lines.map(l=>({acc:+l.acc,dr:r2(+l.dr||0),cr:r2(+l.cr||0)}))};
+ if(!v.no){d.vno[v.type]=(d.vno[v.type]||0)+1;o.no=d.vno[v.type];}else o.no=v.no;
+ d.vouchers.push(o);return o;}
+function delVoucher(d,id){d.del=d.del||{};d.del[id]=Date.now();d.vouchers=d.vouchers.filter(v=>v.id!=id);}
+function delAcct(d,id){d.del=d.del||{};d.del[id]=Date.now();d.accounts=d.accounts.filter(a=>a.id!=id);}
+function sortedV(d){return d.vouchers.slice().sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:a.id-b.id);}
+// signed: Dr +, Cr -
+function ledger(d,accId,from,to){
+ const a=acct(d,accId);let bal=a.open;const rows=[];
+ for(const v of sortedV(d)){for(const l of v.lines){if(l.acc!=accId)continue;
+  const amt=l.dr-l.cr;
+  if(from&&v.date<from){bal=r2(bal+amt);continue;}
+  if(to&&v.date>to)continue;
+  rows.push({v,amt,dr:l.dr,cr:l.cr});}}
+ const open=bal;let run=open;
+ rows.forEach(r=>{run=r2(run+r.amt);r.bal=run;
+  const other=r.v.lines.filter(l=>l.acc!=accId).map(l=>acct(d,l.acc).name);r.other=[...new Set(other)].join(', ');});
+ return {open,rows,close:run,dr:r2(rows.reduce((s,r)=>s+r.dr,0)),cr:r2(rows.reduce((s,r)=>s+r.cr,0))};}
+function balanceAt(d,accId,to){return ledger(d,accId,null,to).close;}
+function dayDiff(a,b){return Math.round((Date.parse(b)-Date.parse(a))/864e5);}
+// Simple interest on daily running balance. Balance applies from its date up to (not incl.) next change; last stretch to 'to'.
+function interest(d,accId,from,to,rate){
+ const L=ledger(d,accId,from,to);const segs=[];let bal=L.open,last=from;
+ const events=L.rows.map(r=>({date:r.v.date,amt:r.amt}));
+ for(const e of events){const days=dayDiff(last,e.date);if(days>0)segs.push({from:last,to:e.date,days,bal});bal=r2(bal+e.amt);if(e.date>last)last=e.date;}
+ const days=dayDiff(last,to);if(days>0)segs.push({from:last,to,days,bal});
+ segs.forEach(s=>{s.int=s.bal*s.days*rate/36500;});
+ const total=r2(segs.reduce((s,x)=>s+x.int,0));
+ return {segs,total,days:dayDiff(from,to)};}
+function trialBalance(d,to){return d.accounts.map(a=>({a,bal:balanceAt(d,a.id,to)}));}
+function profitLoss(d,from,to){let inc=[],exp=[];
+ d.accounts.forEach(a=>{const n=GROUPS[a.group].nat;if(n!='I'&&n!='E')return;
+  const L=ledger(d,a.id,from,to);const net=n=='I'?-(L.close-(from?L.open:0)):(L.close-(from?L.open:0));
+  const val=from?r2(net):r2(n=='I'?-L.close:L.close);(n=='I'?inc:exp).push({a,val});});
+ const ti=r2(inc.reduce((s,x)=>s+x.val,0)),te=r2(exp.reduce((s,x)=>s+x.val,0));
+ return {inc,exp,ti,te,profit:r2(ti-te)};}
+
+/* ---- merge two copies (phone / PC) ---- */
+function mergeDB(a,b){const out={...a};out.del={...(b.del||{}),...(a.del||{})};
+ for(const k in (b.del||{}))out.del[k]=Math.max(out.del[k]||0,b.del[k]);
+ const pick=(la,lb)=>{const m=new Map();[...(la||[]),...(lb||[])].forEach(x=>{const o=m.get(x.id);if(!o||(x.mod||0)>(o.mod||0))m.set(x.id,x);});
+  return [...m.values()].filter(x=>!(out.del[x.id]!==undefined&&out.del[x.id]>=(x.mod||0))).sort((p,q)=>p.id-q.id);};
+ out.accounts=pick(a.accounts,b.accounts);out.vouchers=pick(a.vouchers,b.vouchers);
+ out.vno={...(b.vno||{})};for(const k in (a.vno||{}))out.vno[k]=Math.max(out.vno[k]||0,a.vno[k]);
+ out.mod=Math.max(a.mod||0,b.mod||0);out.start=a.start||b.start;return out;}
+const cmpKey=x=>JSON.stringify([x.accounts,x.vouchers,Object.entries(x.del||{}).sort(),Object.entries(x.vno||{}).sort(),x.start]);
+/* formatting */
+function inr(n,dec=2){n=+n||0;const neg=n<0;let s=Math.abs(n).toFixed(dec);let [i,f]=s.split('.');
+ let last=i.slice(-3),rest=i.slice(0,-3);if(rest)last=rest.replace(/\B(?=(\d{2})+(?!\d))/g,',')+','+last;
+ return (neg?'-':'')+last+(f?'.'+f:'');}
+function drcr(n){n=r2(n);return n===0?'0.00':inr(Math.abs(n))+(n>0?' Dr':' Cr');}
+function dmy(s){if(!s)return'';const [y,m,d]=s.split('-');return d+'-'+m+'-'+y;}
+function today(){const t=new Date();return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0');}
+function fyStart(s){const [y,m]=s.split('-').map(Number);return (m>=4?y:y-1)+'-04-01';}
+function fyEnd(s){const [y,m]=s.split('-').map(Number);return (m>=4?y+1:y)+'-03-31';}
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ---- encryption (AES-256-GCM, key from passphrase via PBKDF2) ---- */
+const b64=u=>{let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return btoa(s);};
+const ub64=t=>Uint8Array.from(atob(t),c=>c.charCodeAt(0));
+async function deriveKey(pass,salt){const km=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveKey']);
+ return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:310000,hash:'SHA-256'},km,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);}
+async function newSession(pass){const salt=crypto.getRandomValues(new Uint8Array(16));return {salt,key:await deriveKey(pass,salt),pass};}
+async function encryptDB(obj,ses){const iv=crypto.getRandomValues(new Uint8Array(12));
+ const ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},ses.key,new TextEncoder().encode(JSON.stringify(obj))));
+ return JSON.stringify({app:'myaccounts',v:2,salt:b64(ses.salt),iv:b64(iv),ct:b64(ct)});}
+async function decryptDB(text,pass){const o=JSON.parse(text);if(!o.ct)throw new Error('Not an encrypted file');
+ const salt=ub64(o.salt),key=await deriveKey(pass,salt);let pt;
+ try{pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:ub64(o.iv)},key,ub64(o.ct));}catch(e){throw new Error('Wrong passphrase');}
+ return {db:JSON.parse(new TextDecoder().decode(pt)),ses:{salt,key}};}
+if(typeof module!=='undefined')module.exports={mergeDB,cmpKey,delAcct,newSession,encryptDB,decryptDB,newDB,addAcct,addVoucher,ledger,interest,trialBalance,profitLoss,inr,drcr,delVoucher,balanceAt,GROUPS};
+
+/* ============ UI ============ */
+if(typeof document!=='undefined'){
+const KEY='myaccounts_v1',ENC='myaccounts_enc';
+let db=null,ses=null,fileHandle=null,filePerm=false;
+const $=s=>document.querySelector(s);
+function setStatus(t,bad){const e=$('#st');e.textContent=t;e.style.color=bad?'#ffb4ab':'#bfe3cc';}
+let busy=false,again=false;
+async function persist(){if(busy){again=true;return;}busy=true;
+ try{do{again=false;const blob=await encryptDB(db,ses);localStorage.setItem(ENC,blob);
+  if(fileHandle&&filePerm){try{const w=await fileHandle.createWritable();await w.write(blob);await w.close();setStatus('Saved · file synced '+new Date().toLocaleTimeString('en-IN'));}
+   catch(e){setStatus('Saved here, but file NOT updated',1);}}
+  else setStatus(fileHandle?'Saved here · file not connected, press Backup > Reconnect':'Saved on this device');syncSoon();}while(again);}
+ catch(e){setStatus('SAVE FAILED',1);alert('Could not save: '+e.message);}busy=false;}
+const save=()=>{db.mod=Date.now();persist();};
+const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open('myaccounts_h',1);r.onupgradeneeded=()=>r.result.createObjectStore('h');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});
+async function hget(){try{const d=await idb();return await new Promise(res=>{const q=d.transaction('h').objectStore('h').get('f');q.onsuccess=()=>res(q.result);q.onerror=()=>res(null);});}catch(e){return null;}}
+async function hset(h){const d=await idb();return new Promise(res=>{const t=d.transaction('h','readwrite');t.objectStore('h').put(h,'f');t.oncomplete=res;});}
+async function filePermission(ask){if(!fileHandle)return false;try{const o={mode:'readwrite'};let p=await fileHandle.queryPermission(o);if(p!=='granted'&&ask)p=await fileHandle.requestPermission(o);return filePerm=(p==='granted');}catch(e){return filePerm=false;}}
+async function readLinked(pass){if(!await filePermission(true))return null;try{const f=await fileHandle.getFile();const t=await f.text();if(!t.trim())return null;return await decryptDB(t,pass);}catch(e){return null;}}
+
+/* ---- Google Drive sync (file made by this app only: drive.file scope) ---- */
+const DEFAULT_CID='864843603326-c887hgt8s3v6sdvo4buug8uia1lvnhco.apps.googleusercontent.com';const DNAME='my-accounts.enc.json';
+const cid=()=>DEFAULT_CID.startsWith('__')?(localStorage.getItem('myaccounts_cid')||''):DEFAULT_CID;
+const driveOn=()=>localStorage.getItem('myaccounts_drive')==='1'&&!!cid()&&location.protocol!=='file:';
+let tok=null,tokExp=0,lastSync=0,syncing=false,syncTimer=null;
+function loadGIS(){return new Promise(res=>{if(window.google&&google.accounts)return res();const e=document.createElement('script');e.src='https://accounts.google.com/gsi/client';e.onload=res;e.onerror=res;document.head.appendChild(e);});}
+function getToken(interactive){return new Promise(async(res,rej)=>{
+ if(tok&&Date.now()<tokExp-60000)return res(tok);await loadGIS();
+ if(!(window.google&&google.accounts))return rej(new Error('Google sign-in not reachable (offline?)'));
+ const c=google.accounts.oauth2.initTokenClient({client_id:cid(),scope:'https://www.googleapis.com/auth/drive.file',prompt:interactive?'':'none',
+  callback:r=>{if(r.error)return rej(new Error(r.error));tok=r.access_token;tokExp=Date.now()+(+r.expires_in||3600)*1000;res(tok);},
+  error_callback:e=>rej(new Error(e.type||'popup blocked'))});c.requestAccessToken();});}
+const driveApi={
+ async call(url,opt,interactive){const t=await getToken(interactive);opt=opt||{};opt.headers={...(opt.headers||{}),Authorization:'Bearer '+t};
+  const r=await fetch(url,opt);if(r.status===401){tok=null;throw new Error('Drive sign-in expired');}if(!r.ok)throw new Error('Drive error '+r.status);return r;},
+ async find(i){const q=encodeURIComponent("name='"+DNAME+"' and trashed=false");
+  const r=await this.call('https://www.googleapis.com/drive/v3/files?spaces=drive&fields=files(id)&q='+q,{},i);const j=await r.json();return j.files&&j.files[0]?j.files[0].id:null;},
+ async get(id,i){return (await this.call('https://www.googleapis.com/drive/v3/files/'+id+'?alt=media',{},i)).text();},
+ async create(text,i){const b='xxbound';const body='--'+b+'\r\nContent-Type: application/json\r\n\r\n'+JSON.stringify({name:DNAME,mimeType:'application/json'})+'\r\n--'+b+'\r\nContent-Type: application/json\r\n\r\n'+text+'\r\n--'+b+'--';
+  const r=await this.call('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+b},body},i);return (await r.json()).id;},
+ async update(id,text,i){await this.call('https://www.googleapis.com/upload/drive/v3/files/'+id+'?uploadType=media',{method:'PATCH',headers:{'Content-Type':'application/json'},body:text},i);}};
+async function syncNow(interactive){
+ if(!driveOn()||!db||!ses||syncing)return;syncing=true;
+ try{setStatus('Drive: syncing…');
+  const id=await driveApi.find(interactive);
+  if(!id){await driveApi.create(await encryptDB(db,ses),interactive);}
+  else{const text=await driveApi.get(id,interactive);let remote;
+   try{remote=(await decryptDB(text,ses.pass)).db;}catch(e){throw new Error('Drive file has a different passphrase');}
+   const merged=mergeDB(db,remote);const changedLocal=cmpKey(merged)!==cmpKey(db),changedRemote=cmpKey(merged)!==cmpKey(remote);
+   if(changedLocal){db=merged;db.mod=Date.now();localStorage.setItem(ENC,await encryptDB(db,ses));if(tab!=='entry')render();}
+   if(changedRemote||changedLocal)await driveApi.update(id,await encryptDB(db,ses),interactive);}
+  lastSync=Date.now();setStatus('Drive synced '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}));
+ }catch(e){setStatus('Drive: '+e.message+' — tap here to retry',1);}
+ syncing=false;}
+const syncSoon=()=>{if(!driveOn())return;clearTimeout(syncTimer);syncTimer=setTimeout(()=>syncNow(false),2500);};
+
+function lockScreen(){
+ $('#nav').innerHTML='';$('#lk').style.display='none';setStatus('');
+ const has=!!localStorage.getItem(ENC),plain=localStorage.getItem(KEY);
+ $('#main').innerHTML='';
+ const c=section(has?'Unlock':'Set a passphrase',`${has?'':`<p>Your data will be stored encrypted. <b>If you forget this passphrase the data cannot be recovered</b> — not by me, not by anyone. Use a long one and keep it somewhere safe.</p>${plain?'<p class="ok">Your existing data will be kept and encrypted.</p>':''}`}
+ <label>Passphrase</label><input type="password" id="pw" autocomplete="current-password">
+ ${has?'':'<label>Repeat passphrase</label><input type="password" id="pw2">'}
+ <button class="p" id="go">${has?'Unlock':'Create'}</button> <span id="msg" class="err"></span>
+ <hr><div class="muted">Using a new device?</div>${(cid()&&location.protocol!=='file:')?'<button class="s" id="fd">Load my data from Google Drive</button> ':''}<div class="muted" style="margin-top:6px">Or open an encrypted file:</div><input type="file" id="ef" accept=".json,.enc">`);
+ if($('#fd'))$('#fd').onclick=async()=>{try{const pw=$('#pw').value;if(pw.length<6)return msg('Type your passphrase first');msg('Connecting to Drive…');localStorage.setItem('myaccounts_drive','1');
+  const id=await driveApi.find(true);if(!id)return msg('No data file found in this Google account');
+  const r=await decryptDB(await driveApi.get(id,true),pw);db=r.db;ses=r.ses;ses.pass=pw;localStorage.removeItem(KEY);$('#lk').style.display='';save();after();}catch(e){msg(e.message);}};
+ const msg=t=>$('#msg').textContent=t;
+ $('#pw').focus();
+ const start=async()=>{try{
+  const pw=$('#pw').value;if(pw.length<6)return msg('Use at least 6 characters');
+  msg('Working…');
+  if(driveOn())getToken(true).catch(()=>{});
+  if(has){const r=await decryptDB(localStorage.getItem(ENC),pw);db=r.db;ses=r.ses;ses.pass=pw;
+   fileHandle=await hget();const fr=await readLinked(pw);if(fr&&(fr.db.mod||0)>(db.mod||0)){db=fr.db;ses=fr.ses;}}
+  else{if(pw!==$('#pw2').value)return msg('Passphrases do not match');
+   ses=await newSession(pw);try{db=plain?JSON.parse(plain):newDB();}catch(e){db=newDB();}}
+  if(!has&&localStorage.getItem(KEY)){localStorage.removeItem(KEY);}
+  $('#lk').style.display='';save();after();syncSoon();
+ }catch(e){msg(e.message);}};
+ $('#go').onclick=start;$('#pw').onkeydown=e=>{if(e.key=='Enter'&&has)start();};
+ $('#ef').onchange=async e=>{const f=e.target.files[0];if(!f)return;const pw=$('#pw').value;if(!pw)return msg('Type the passphrase first, then choose the file');
+  try{const r=await decryptDB(await f.text(),pw);db=r.db;ses=r.ses;ses.pass=pw;localStorage.removeItem(KEY);$('#lk').style.display='';save();after();}catch(x){msg(x.message);}};
+}
+const focusFirst=()=>{const el=$('#mainacc')||$('#dracc')||document.querySelector('.jr select');if(el)el.focus();};
+function hotkey(e){if(!db)return;const k=e.key;
+ const map={F4:'contra',F5:'payment',F6:'receipt',F7:'journal',F8:'sales',F9:'purchase'};
+ if(map[k]){e.preventDefault();const d=$('#date');if(tab==='entry'&&d&&d.value)ui.date=d.value;ui.type=map[k];editing=null;tab='entry';render();focusFirst();return;}
+ if(k==='F2'){e.preventDefault();if(tab!=='entry'){editing=null;go('entry');}const d=$('#date');if(d){d.focus();}return;}
+ if(tab!=='entry')return;
+ if(e.ctrlKey&&k.toLowerCase()==='a'){e.preventDefault();$('#save').click();return;}
+ if(k==='Escape'){editing=null;go('book');return;}
+ const t=e.target;
+ if(t&&t.id==='date'&&['+','=',']','-','['].includes(k)){e.preventDefault();const d=new Date(t.value||today());d.setDate(d.getDate()+(['+','=',']'].includes(k)?1:-1));
+  t.value=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');ui.date=t.value;return;}
+ if(k==='Enter'&&t&&t.matches&&t.matches('input,select')&&t.type!=='file'&&!t.disabled){e.preventDefault();
+  if(t.classList.contains('jc')){const rows=[...document.querySelectorAll('.jr')];if(rows[rows.length-1].contains(t)){$('#addl').click();const n=[...document.querySelectorAll('.jr')].pop();n.querySelector('select').focus();return;}}
+  if(t.classList.contains('mamt')){const rows=[...document.querySelectorAll('.mr')];
+   if(rows[rows.length-1].contains(t)){if(+t.value){$('#addm').click();}else{$('#narr').focus();}return;}}
+  if(t.id==='narr'){$('#save').click();return;}
+  const f=[...$('#main').querySelectorAll('input:not([type=file]):not([disabled]),select:not([disabled])')];const i=f.indexOf(t);if(i>=0&&i<f.length-1)f[i+1].focus();}}
+function after(){document.addEventListener('keydown',hotkey);if(driveOn())syncNow(false);db.accounts.forEach(a=>{if(MIG[a.group])a.group=MIG[a.group];});let t;const idle=()=>{clearTimeout(t);t=setTimeout(()=>location.reload(),10*60*1000);};['click','keydown','touchstart'].forEach(ev=>document.addEventListener(ev,idle));idle();go('home');}
+function boot(){$('#st').style.cursor='pointer';$('#st').onclick=()=>{if(driveOn())syncNow(true);};document.addEventListener('visibilitychange',()=>{if(!document.hidden&&db)syncNow(false);});$('#lk').onclick=()=>location.reload();lockScreen();}
+let tab='home',editing=null,ledAcc=null,ui={};
+const tabs=[['home','Home'],['entry','New entry'],['book','Day book'],['ledger','Ledger'],['reports','Reports'],['interest','Interest'],['accts','Accounts'],['backup','Backup']];
+function go(t){tab=t;render();window.scrollTo(0,0);}
+function render(){
+ $('#nav').innerHTML=tabs.map(([k,n])=>`<button class="${k==tab?'on':''}" data-t="${k}">${n}</button>`).join('');
+ $('#nav').querySelectorAll('button').forEach(b=>b.onclick=()=>{if(b.dataset.t!='entry')editing=null;go(b.dataset.t);});
+ const m=$('#main');m.innerHTML='';({home,entry,book,ledgerView,reports,interestView,accts,backup})[tab==='ledger'?'ledgerView':tab==='interest'?'interestView':tab]();}
+const opts=(list,sel)=>list.map(a=>`<option value="${a.id}" ${a.id==sel?'selected':''}>${esc(a.name)}</option>`).join('');
+const sortedA=()=>db.accounts.slice().sort((a,b)=>a.name.localeCompare(b.name));
+function section(h,body){const c=document.createElement('div');c.className='card';c.innerHTML=(h?`<h2>${h}</h2>`:'')+body;$('#main').appendChild(c);return c;}
+function toast(msg,bad){const t=document.createElement('div');t.className=bad?'err':'ok';t.textContent=msg;$('#main').prepend(t);setTimeout(()=>t.remove(),4000);}
+
+function home(){
+ const t=today();const bal=g=>db.accounts.filter(a=>a.group==g).reduce((s,a)=>s+balanceAt(db,a.id,t),0);
+ const cash=bal('Cash'),bank=bal('Bank');
+ const deb=db.accounts.filter(a=>a.group==G[2]).reduce((s,a)=>s+Math.max(0,balanceAt(db,a.id,t)),0);
+ const cre=db.accounts.filter(a=>a.group==G[3]).reduce((s,a)=>s+Math.max(0,-balanceAt(db,a.id,t)),0);
+ const lg=bal(G[4]),lt=-bal(G[5]);
+ section('',`<div class="tiles"><div class="tile">Cash<b>${inr(cash)}</b></div><div class="tile">Bank<b>${inr(bank)}</b></div>
+ <div class="tile">To receive (debtors)<b>${inr(deb)}</b></div><div class="tile">To pay (creditors)<b>${inr(cre)}</b></div>
+ <div class="tile">Loans given<b>${inr(lg)}</b></div><div class="tile">Loans taken<b>${inr(lt)}</b></div></div>`);
+ const last=sortedV(db).slice(-8).reverse();
+ const c=section('Last entries',vTable(last));bindV(c);
+ if(!db.lastBackup||Date.now()-db.lastBackup>7*864e5)section('',`<span class="err">No backup in the last 7 days.</span> Go to Backup and download a copy.`);
+ if(!db.vouchers.length)section('Start here',`1. Accounts tab: add your bank accounts, parties, loans, with opening balances.<br>2. New entry: record receipts, payments, sales, purchases.<br>3. Interest tab: calculate and post interest.`);
+}
+function vTable(list){if(!list.length)return '<div class="muted">No entries.</div>';
+ return `<div class="scroll"><table><tr><th>Date</th><th>Type</th><th>Details</th><th class="n">Amount</th></tr>`+list.map(v=>{
+  const amt=v.lines.reduce((s,l)=>s+l.dr,0);
+  const dr=v.lines.filter(l=>l.dr).map(l=>acct(db,l.acc).name).join(', '),cr=v.lines.filter(l=>l.cr).map(l=>acct(db,l.acc).name).join(', ');
+  return `<tr class="clk" data-id="${v.id}"><td>${dmy(v.date)}</td><td>${v.type} ${v.no}</td><td>${esc(dr)} <span class="muted">from</span> ${esc(cr)}<div class="muted">${esc(v.narr)}${v.ref?' · '+esc(v.ref):''}</div></td><td class="n">${inr(amt)}</td></tr>`;}).join('')+'</table></div>';}
+function bindV(c){c.querySelectorAll('tr.clk').forEach(r=>r.onclick=()=>{editing=+r.dataset.id;go('entry');});}
+
+function entry(){
+ const ev=editing?db.vouchers.find(v=>v.id==editing):null;
+ let type=ev?ev.type:(ui.type||'receipt');
+ const c=section(ev?`Edit entry ${ev.type} ${ev.no}`:'New entry','');
+ const draw=()=>{
+  const T=TYPES[type];
+  const fl=(gs)=>sortedA().filter(a=>!gs||gs.includes(a.group));
+  let body=`<div class="muted">F4 Contra · F5 Payment · F6 Receipt · F7 Journal · F8 Sales · F9 Purchase · F2 Date (then + / - for next/previous day) · Enter = next field · Ctrl+A = save · Esc = back</div><label>Type</label><select id="type" ${ev?'disabled':''}>${Object.entries(TYPES).map(([k,t])=>`<option value="${k}" ${k==type?'selected':''}>${t.name}</option>`).join('')}</select>
+  <div class="row"><div><label>Date</label><input type="date" id="date" value="${ev?ev.date:(ui.date||today())}"></div>
+  <div><label>Bill / cheque / ref no. (optional)</label><input id="ref" value="${esc(ev?ev.ref:'')}"></div></div>`;
+  if(type=='journal'){
+   const ls=ev?ev.lines:[{},{}];
+   body+=`<div id="jl">`+ls.map(l=>jrow(l)).join('')+`</div><button class="s" id="addl">+ line</button><div id="jsum" class="muted"></div>`;
+  }else if(type=='receipt'||type=='payment'){
+   const pay=type=='payment',mk=pay?'cr':'dr',ok=pay?'dr':'cr';
+   const main=ev&&ev.lines.find(l=>l[mk]),rows=ev?ev.lines.filter(l=>l[ok]).map(l=>({acc:l.acc,amt:l[ok]})):[{},{}].slice(0,1);
+   body+=`<label>${pay?T.cr:T.dr}</label><select id="mainacc">${opts(fl(['Cash','Bank']),main?main.acc:ui.mainacc)}</select>
+   <label>${pay?'Paid to (one or many accounts)':'Received from (one or many accounts)'}</label><div id="ml">`+rows.map(r=>mrow(r)).join('')+`</div><button class="s" id="addm">+ account</button> <b id="msum" style="margin-left:12px"></b>`;
+  }else{
+   const d0=ev&&ev.lines.find(l=>l.dr),c0=ev&&ev.lines.find(l=>l.cr);
+   const dd=ui.dd||{},pick=(k)=>ui[k];
+   body+=`<div class="row"><div><label>${T.dr}</label><select id="dracc">${opts(fl(T.drG),d0?d0.acc:pick('dracc'))}</select></div>
+   <div><label>${T.cr}</label><select id="cracc">${opts(fl(T.crG),c0?c0.acc:pick('cracc'))}</select></div></div>
+   <div><label>Amount</label><input id="amt" type="number" step="0.01" inputmode="decimal" value="${ev?d0.dr:''}"></div>`;
+  }
+  body+=`<label>Narration</label><input id="narr" value="${esc(ev?ev.narr:'')}">
+  <button class="p" id="save">${ev?'Save changes':'Save entry'}</button> ${ev?'<button class="d" id="del">Delete entry</button> <button class="s" id="cancel">Cancel</button>':''}
+  <div class="muted">Missing an account? <a href="#" id="newacc">Add account</a></div>`;
+  c.innerHTML=`<h2>${ev?'Edit entry '+ev.type+' '+ev.no:'New entry'}</h2>`+body;
+  $('#type').onchange=e=>{ui.type=type=e.target.value;draw();};
+  $('#newacc').onclick=e=>{e.preventDefault();go('accts');};
+  if(type=='journal'){const sum=()=>{let a=0,b=0;c.querySelectorAll('.jr').forEach(r=>{a+=+r.querySelector('.jd').value||0;b+=+r.querySelector('.jc').value||0;});
+    $('#jsum').innerHTML=`Dr ${inr(a)} · Cr ${inr(b)} · `+(r2(a)===r2(b)&&a?'<span class="ok">balanced</span>':'<span class="err">difference '+inr(a-b)+'</span>');};
+   c.addEventListener('input',sum);sum();$('#addl').onclick=()=>{$('#jl').insertAdjacentHTML('beforeend',jrow({}));};}
+  if(type=='receipt'||type=='payment'){const sm=()=>{let t=0;c.querySelectorAll('.mamt').forEach(x=>t+=+x.value||0);$('#msum').textContent='Total '+inr(t);};
+   c.addEventListener('input',sm);sm();$('#addm').onclick=()=>{$('#ml').insertAdjacentHTML('beforeend',mrow({}));[...c.querySelectorAll('.macc')].pop().focus();};}
+  $('#save').onclick=()=>{try{
+   const v={type,date:$('#date').value,narr:$('#narr').value,ref:$('#ref').value};
+   if(type=='journal'){v.lines=[...c.querySelectorAll('.jr')].map(r=>({acc:r.querySelector('select').value,dr:r.querySelector('.jd').value,cr:r.querySelector('.jc').value})).filter(l=>(+l.dr||+l.cr));}
+   else if(type=='receipt'||type=='payment'){const pay=type=='payment';
+    const rs=[...c.querySelectorAll('.mr')].map(r=>({acc:r.querySelector('.macc').value,amt:+r.querySelector('.mamt').value||0})).filter(r=>r.amt);
+    if(!rs.length)throw new Error('Enter an amount');const main=$('#mainacc').value;
+    if(rs.some(r=>r.acc===main))throw new Error('Cash/Bank and the other account are the same');
+    const tot=r2(rs.reduce((a,r)=>a+r.amt,0));
+    v.lines=pay?[...rs.map(r=>({acc:r.acc,dr:r.amt,cr:0})),{acc:main,dr:0,cr:tot}]:[{acc:main,dr:tot,cr:0},...rs.map(r=>({acc:r.acc,dr:0,cr:r.amt}))];ui.mainacc=+main;}
+   else{const a=+$('#amt').value;if(!(a>0))throw new Error('Enter an amount');
+    if($('#dracc').value===$('#cracc').value)throw new Error('Both accounts are the same');
+    v.lines=[{acc:$('#dracc').value,dr:a,cr:0},{acc:$('#cracc').value,dr:0,cr:a}];ui.dracc=+$('#dracc').value;ui.cracc=+$('#cracc').value;}
+   if(ev){const old=db.vouchers.find(x=>x.id==ev.id);const copy=JSON.stringify(old);delVoucher(db,ev.id);
+    try{addVoucher(db,{...v,id:ev.id,no:ev.no});}catch(e){db.vouchers.push(JSON.parse(copy));throw e;}}
+   else addVoucher(db,v);
+   ui.date=v.date;save();const was=!!ev;editing=null;if(was){go('book');}else{draw();toast('Saved');focusFirst();}
+  }catch(e){toast(e.message,1);}};
+  if(ev){$('#del').onclick=()=>{if(confirm('Delete this entry?')){delVoucher(db,ev.id);save();editing=null;go('book');}};$('#cancel').onclick=()=>{editing=null;go('book');};}
+ };
+ draw();
+}
+function mrow(r){return `<div class="row mr"><select class="macc">${opts(sortedA(),r.acc)}</select><input class="mamt" type="number" step="0.01" inputmode="decimal" placeholder="Amount" value="${r.amt||''}"></div>`;}
+function jrow(l){return `<div class="row jr"><select>${opts(sortedA(),l.acc)}</select><input class="jd" type="number" step="0.01" placeholder="Debit" value="${l.dr||''}"><input class="jc" type="number" step="0.01" placeholder="Credit" value="${l.cr||''}"></div>`;}
+
+function book(){
+ const f=ui.bf||fyStart(today()),t=ui.bt||fyEnd(today());
+ const c=section('Day book',`<div class="row"><div><label>From</label><input type="date" id="f" value="${f}"></div><div><label>To</label><input type="date" id="t" value="${t}"></div>
+ <div><label>Type</label><select id="ty"><option value="">All</option>${Object.keys(TYPES).map(k=>`<option ${ui.bty==k?'selected':''}>${k}</option>`).join('')}</select></div>
+ <div><label>Search</label><input id="q" value="${esc(ui.bq||'')}" placeholder="name / narration / ref"></div></div><div id="bl"></div>`);
+ const upd=()=>{ui.bf=$('#f').value;ui.bt=$('#t').value;ui.bty=$('#ty').value;ui.bq=$('#q').value;
+  const q=ui.bq.toLowerCase();
+  const list=sortedV(db).filter(v=>v.date>=ui.bf&&v.date<=ui.bt&&(!ui.bty||v.type==ui.bty)&&(!q||(v.narr+v.ref+v.lines.map(l=>acct(db,l.acc).name).join(' ')).toLowerCase().includes(q)));
+  $('#bl').innerHTML=vTable(list)+`<div class="muted">${list.length} entries. Tap an entry to edit or delete.</div>`;bindV($('#bl'));};
+ c.querySelectorAll('input,select').forEach(e=>e.oninput=upd);upd();}
+
+function ledgerView(){
+ const f=ui.lf||fyStart(today()),t=ui.lt||today();
+ const c=section('Ledger',`<div class="row"><div><label>Account</label><select id="a">${opts(sortedA(),ledAcc||ui.la)}</select></div>
+ <div><label>From</label><input type="date" id="f" value="${f}"></div><div><label>To</label><input type="date" id="t" value="${t}"></div></div><div id="lv"></div>`);
+ const upd=()=>{ui.la=+$('#a').value;ui.lf=$('#f').value;ui.lt=$('#t').value;ledAcc=null;
+  if(!ui.la){$('#lv').innerHTML='<div class="muted">No accounts.</div>';return;}
+  const L=ledger(db,ui.la,ui.lf,ui.lt);
+  $('#lv').innerHTML=`<div class="scroll"><table><tr><th>Date</th><th>Particulars</th><th class="n">Debit</th><th class="n">Credit</th><th class="n">Balance</th></tr>
+  <tr><td></td><td><b>Opening balance</b></td><td></td><td></td><td class="n">${drcr(L.open)}</td></tr>`+
+  L.rows.map(r=>`<tr class="clk" data-id="${r.v.id}"><td>${dmy(r.v.date)}</td><td>${esc(r.other)}<div class="muted">${r.v.type} ${r.v.no}${r.v.narr?' · '+esc(r.v.narr):''}${r.v.ref?' · '+esc(r.v.ref):''}</div></td><td class="n">${r.dr?inr(r.dr):''}</td><td class="n">${r.cr?inr(r.cr):''}</td><td class="n">${drcr(r.bal)}</td></tr>`).join('')+
+  `<tr class="tot"><td></td><td>Total / Closing</td><td class="n">${inr(L.dr)}</td><td class="n">${inr(L.cr)}</td><td class="n">${drcr(L.close)}</td></tr></table></div>
+  <div class="noprint"><button class="s" onclick="window.print()">Print</button> <button class="s" id="csv">Download CSV</button></div>`;
+  bindV($('#lv'));$('#csv').onclick=()=>dl(`ledger_${acct(db,ui.la).name}.csv`,csv([['Date','Particulars','Ref','Debit','Credit','Balance'],['','Opening','','','',L.open],...L.rows.map(r=>[dmy(r.v.date),r.other,r.v.narr,r.dr,r.cr,r.bal])]));};
+ c.querySelectorAll('input,select').forEach(e=>e.oninput=upd);upd();}
+
+function reports(){
+ const rep=ui.rep||'tb';const f=ui.rf||fyStart(today()),t=ui.rt||today();
+ const c=section('Reports',`<div class="row"><div><label>Report</label><select id="r">${[['tb','Trial balance'],['out','Outstanding (parties & loans)'],['pl','Profit & loss'],['bs','Balance sheet'],['sal','Sales register'],['pur','Purchase register'],['cb','Cash & bank summary']].map(([k,n])=>`<option value="${k}" ${k==rep?'selected':''}>${n}</option>`).join('')}</select></div>
+ <div><label>From</label><input type="date" id="f" value="${f}"></div><div><label>To / as on</label><input type="date" id="t" value="${t}"></div></div><div id="rv"></div>`);
+ const tbl=(h,rows,tot)=>`<div class="scroll"><table><tr>${h.map((x,i)=>`<th class="${i?'n':''}">${x}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map((x,i)=>`<td class="${i?'n':''}">${x}</td>`).join('')}</tr>`).join('')}${tot?`<tr class="tot">${tot.map((x,i)=>`<td class="${i?'n':''}">${x}</td>`).join('')}</tr>`:''}</table></div>`;
+ const upd=()=>{ui.rep=$('#r').value;ui.rf=$('#f').value;ui.rt=$('#t').value;const to=ui.rt,from=ui.rf;let h='';
+  if(ui.rep=='tb'){const T=trialBalance(db,to).filter(x=>x.bal);let D=0,C=0;
+   h=tbl(['Account','Group','Debit','Credit'],T.map(x=>{if(x.bal>0)D+=x.bal;else C-=x.bal;return[esc(x.a.name),x.a.group.split(' (')[0],x.bal>0?inr(x.bal):'',x.bal<0?inr(-x.bal):''];}),['Total','',inr(D),inr(C)])+`<div class="muted">${r2(D)===r2(C)?'<span class="ok">Books tally.</span>':'<span class="err">Opening balances do not tally by '+inr(D-C)+' — put the difference in Capital Account opening.</span>'}</div>`;}
+  if(ui.rep=='out'){const gs=[G[2],G[3],G[4],G[5]];h=gs.map(g=>{const rows=db.accounts.filter(a=>a.group==g).map(a=>[a,balanceAt(db,a.id,to)]).filter(x=>x[1]);
+   if(!rows.length)return'';return `<h3>${g}</h3>`+tbl(['Party','Balance'],rows.map(x=>[`<a href="#" data-l="${x[0].id}">${esc(x[0].a?x[0].a.name:x[0].name)}</a>`,drcr(x[1])]),['Total',drcr(rows.reduce((s,x)=>s+x[1],0))]);}).join('')||'<div class="muted">Nothing outstanding.</div>';}
+  if(ui.rep=='pl'){const P=profitLoss(db,from,to);
+   h=`<h3>Income</h3>`+tbl(['Account','Amount'],P.inc.filter(x=>x.val).map(x=>[esc(x.a.name),inr(x.val)]),['Total income',inr(P.ti)])+`<h3>Expenses (incl. purchases)</h3>`+tbl(['Account','Amount'],P.exp.filter(x=>x.val).map(x=>[esc(x.a.name),inr(x.val)]),['Total expenses',inr(P.te)])+`<h3>${P.profit>=0?'Net profit':'Net loss'}: ${inr(Math.abs(P.profit))}</h3><div class="muted">Simple cash-style view: purchases and sales as booked, no closing stock adjustment.</div>`;}
+  if(ui.rep=='bs'){const P=profitLoss(db,null,to);const A=[],Lb=[];
+   db.accounts.forEach(a=>{const n=GROUPS[a.group].nat;if(n!='A'&&n!='L')return;const b=balanceAt(db,a.id,to);if(!b)return;
+    if(n=='A'){(b>0?A:Lb).push([esc(a.name),inr(Math.abs(b))]);}else{(b<0?Lb:A).push([esc(a.name),inr(Math.abs(b))]);}});
+   Lb.push(['Profit / (loss) to date',inr(P.profit)]);
+   const sum=l=>l.reduce((s,x)=>s+(+x[1].replace(/,/g,'')),0);
+   h=`<h3>Assets</h3>`+tbl(['Account','Amount'],A,['Total',inr(sum(A))])+`<h3>Liabilities & capital</h3>`+tbl(['Account','Amount'],Lb,['Total',inr(sum(Lb))]);
+   h+=`<div class="muted">If totals differ, check opening balances (Trial balance report).</div>`;}
+  if(ui.rep=='sal'||ui.rep=='pur'){const ty=ui.rep=='sal'?'sales':'purchase';const vs=sortedV(db).filter(v=>v.type==ty&&v.date>=from&&v.date<=to);
+   h=tbl(['Date','Party','Bill','Amount'],vs.map(v=>{const p=v.lines.find(l=>(ty=='sales'?l.dr:l.cr));return[dmy(v.date),esc(acct(db,p.acc).name),esc(v.ref),inr(p.dr+p.cr)];}),['Total','','',inr(vs.reduce((s,v)=>s+v.lines.reduce((a,l)=>a+l.dr,0),0))]);}
+  if(ui.rep=='cb'){const rows=db.accounts.filter(a=>a.group=='Cash'||a.group=='Bank').map(a=>{const L=ledger(db,a.id,from,to);return[`<a href="#" data-l="${a.id}">${esc(a.name)}</a>`,drcr(L.open),inr(L.dr),inr(L.cr),drcr(L.close)];});
+   h=tbl(['Account','Opening','Received','Paid','Closing'],rows);}
+  $('#rv').innerHTML=h+`<div class="noprint"><button class="s" onclick="window.print()">Print</button></div>`;
+  $('#rv').querySelectorAll('a[data-l]').forEach(a=>a.onclick=e=>{e.preventDefault();ui.la=+a.dataset.l;ui.lf=from;ui.lt=to;go('ledger');});};
+ c.querySelectorAll('input,select').forEach(e=>e.oninput=upd);upd();}
+
+function interestView(){
+ const f=ui.if||fyStart(today()),t=ui.it||today();
+ const cand=db.accounts.filter(a=>[G[2],G[3],G[4],G[5]].includes(a.group));
+ const c=section('Interest (simple, on daily balance)',`<div class="row"><div><label>Account</label><select id="a">${opts(cand.sort((a,b)=>a.name.localeCompare(b.name)),ui.ia)}</select></div>
+ <div><label>Rate % per year</label><input id="rate" type="number" step="0.01"></div><div><label>From</label><input type="date" id="f" value="${f}"></div><div><label>To</label><input type="date" id="t" value="${t}"></div></div>
+ <div class="muted">Each balance runs from its date until the next entry; the "To" date itself is not counted. Debit balance = they owe you (interest receivable). Credit balance = you owe them (interest payable). 365-day year.</div><div id="iv"></div>`);
+ const upd=()=>{ui.ia=+$('#a').value;ui.if=$('#f').value;ui.it=$('#t').value;
+  const a=acct(db,ui.ia);if(!a){$('#iv').innerHTML='<div class="muted">Add a party or loan account first.</div>';return;}
+  if(ui.lastA!==ui.ia){$('#rate').value=a.rate||'';ui.lastA=ui.ia;}
+  const rate=+$('#rate').value||0;const R=interest(db,ui.ia,ui.if,ui.it,rate);
+  const recv=R.total>=0;const amt=r2(Math.abs(R.total));
+  $('#iv').innerHTML=`<div class="scroll"><table><tr><th>From</th><th>To</th><th class="n">Days</th><th class="n">Balance</th><th class="n">Interest</th></tr>`+
+  R.segs.map(s=>`<tr><td>${dmy(s.from)}</td><td>${dmy(s.to)}</td><td class="n">${s.days}</td><td class="n">${drcr(s.bal)}</td><td class="n">${inr(s.int)}</td></tr>`).join('')+`<tr class="tot"><td colspan="2">${R.days} days</td><td></td><td></td><td class="n">${inr(R.total)}</td></tr></table></div>
+  <h3>${amt?(recv?'Interest receivable from':'Interest payable to')+' '+esc(a.name)+': '+inr(amt):'No interest'}</h3>
+  ${amt?`<button class="p" id="post">Post as journal (${recv?'Dr '+esc(a.name)+' / Cr Interest Received':'Dr Interest Paid / Cr '+esc(a.name)})</button>
+  <div class="muted">Posted dated ${dmy(ui.it)}. You can edit or delete it from the Day book.</div>`:''}`;
+  if(amt)$('#post').onclick=()=>{try{
+   const ir=db.accounts.find(x=>x.name=='Interest Received'),ip=db.accounts.find(x=>x.name=='Interest Paid');
+   const narr=`Interest ${rate}% ${dmy(ui.if)} to ${dmy(ui.it)}`;
+   const lines=recv?[{acc:a.id,dr:amt,cr:0},{acc:ir.id,dr:0,cr:amt}]:[{acc:ip.id,dr:amt,cr:0},{acc:a.id,dr:0,cr:amt}];
+   if(!confirm('Post '+narr+' : '+inr(amt)+' ?'))return;
+   addVoucher(db,{type:'journal',date:ui.it,narr,ref:'INT',lines});a.rate=rate;a.mod=Date.now();save();toast('Posted');upd();}catch(e){toast(e.message,1);}};};
+ c.querySelectorAll('input,select').forEach(e=>e.oninput=upd);upd();}
+
+function accts(){
+ const ed=ui.ea?acct(db,ui.ea):null;
+ const c=section(ed?'Edit account':'Add account',`<div class="row"><div><label>Name</label><input id="n" value="${esc(ed?ed.name:'')}"></div>
+ <div><label>Group</label><select id="g">${G.map(g=>`<option ${ed&&ed.group==g?'selected':''}>${g}</option>`).join('')}</select></div></div>
+ <div class="row"><div><label>Opening balance (as on ${dmy(db.start)})</label><input id="o" type="number" step="0.01" value="${ed?Math.abs(ed.open)||'':''}"></div>
+ <div><label>Opening is</label><select id="od"><option value="1">Debit (asset / they owe me)</option><option value="-1" ${ed&&ed.open<0?'selected':''}>Credit (liability / I owe)</option></select></div>
+ <div><label>Interest rate % (optional)</label><input id="rt" type="number" step="0.01" value="${ed&&ed.rate||''}"></div></div>
+ <button class="p" id="sv">${ed?'Save':'Add account'}</button> ${ed?'<button class="d" id="dl">Delete</button> <button class="s" id="cn">Cancel</button>':''}
+ <div class="muted">Capital / income / expense accounts normally have no opening. Books start date: <input type="date" id="sd" value="${db.start}" style="width:auto"> <button class="s" id="ssd">Set</button></div>`);
+ $('#sv').onclick=()=>{const n=$('#n').value.trim();if(!n)return toast('Name needed',1);
+  if(db.accounts.some(a=>a.name.toLowerCase()==n.toLowerCase()&&(!ed||a.id!=ed.id)))return toast('Name already exists',1);
+  const o=(+$('#o').value||0)*(+$('#od').value);
+  if(ed){Object.assign(ed,{name:n,group:$('#g').value,open:o,rate:+$('#rt').value||0,mod:Date.now()});}else addAcct(db,{name:n,group:$('#g').value,open:o,rate:$('#rt').value});
+  ui.ea=null;save();go('accts');};
+ $('#ssd').onclick=()=>{db.start=$('#sd').value;save();toast('Saved');};
+ if(ed){$('#cn').onclick=()=>{ui.ea=null;go('accts');};$('#dl').onclick=()=>{
+  if(db.vouchers.some(v=>v.lines.some(l=>l.acc==ed.id)))return toast('Account has entries — cannot delete',1);
+  if(confirm('Delete '+ed.name+'?')){delAcct(db,ed.id);ui.ea=null;save();go('accts');}};}
+ const imp=section('Import accounts from a list','<div class="muted">CSV with columns name, group, opening (debit +, credit -). Existing names are skipped.</div><input type="file" id="imf" accept=".csv">');
+ $('#imf').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{const m=importAccts(r.result);ui.ea=null;go('accts');toast(m);};r.readAsText(f);};
+ const tb=section('All accounts',`<div class="scroll"><table><tr><th>Name</th><th>Group</th><th class="n">Opening</th><th class="n">Rate %</th><th class="n">Balance now</th></tr>`+
+  G.flatMap(g=>sortedA().filter(a=>a.group==g)).map(a=>`<tr class="clk" data-a="${a.id}"><td>${esc(a.name)}</td><td>${a.group.split(' (')[0]}</td><td class="n">${a.open?drcr(a.open):''}</td><td class="n">${a.rate||''}</td><td class="n">${drcr(balanceAt(db,a.id,today()))}</td></tr>`).join('')+'</table></div><div class="muted">Tap to edit.</div>');
+ tb.querySelectorAll('tr.clk').forEach(r=>r.onclick=()=>{ui.ea=+r.dataset.a;go('accts');});}
+
+function importAccts(text){const lines=text.replace(/\r/g,'').split('\n').filter(x=>x.trim()).slice(1);let add=0,skip=[],bad=[];
+ for(const ln of lines){const m=ln.match(/^"?(.*?)"?,(.*?),(-?[\d.]*)$/);if(!m){bad.push(ln);continue;}
+  const [_,name,group,op]=m;if(!GROUPS[group]){bad.push(name+' (group '+group+')');continue;}
+  if(db.accounts.some(a=>a.name.toLowerCase()==name.toLowerCase())){skip.push(name);continue;}
+  addAcct(db,{name,group,open:+op||0});add++;}
+ save();return `Added ${add}. Already there: ${skip.length}. Problems: ${bad.length}${bad.length?' ('+bad.slice(0,3).join('; ')+')':''}`;}
+function csv(rows){return rows.map(r=>r.map(x=>{x=String(x??'');return /[",\n]/.test(x)?'"'+x.replace(/"/g,'""')+'"':x;}).join(',')).join('\n');}
+function dl(name,text,type='text/csv'){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();}
+async function backup(){
+ section('Google Drive sync (phone + PC)',`${location.protocol==='file:'?'<div class="muted">Drive sync works only when this app is opened from its web address, not from a downloaded file.</div>':`
+  ${cid()?'':'<label>Google Client ID</label><input id="cid" placeholder="xxxx.apps.googleusercontent.com"><button class="s" id="scid">Save Client ID</button>'}
+  ${cid()?`<p>Status: <b>${driveOn()?'ON':'OFF'}</b> ${lastSync?' · last sync '+new Date(lastSync).toLocaleTimeString('en-IN'):''}</p><button class="p" id="don">${driveOn()?'Sync now':'Connect Google Drive'}</button> ${driveOn()?'<button class="s" id="doff">Turn off</button>':''}`:''}
+  <div class="muted">Your data is encrypted before it goes to Drive. The app can only see its own file, not the rest of your Drive. Entries from phone and PC are merged automatically.</div>`}`);
+ if($('#scid'))$('#scid').onclick=()=>{localStorage.setItem('myaccounts_cid',$('#cid').value.trim());go('backup');};
+ if($('#don'))$('#don').onclick=async()=>{localStorage.setItem('myaccounts_drive','1');await syncNow(true);go('backup');};
+ if($('#doff'))$('#doff').onclick=()=>{localStorage.removeItem('myaccounts_drive');go('backup');};
+ const inFrame=window.self!==window.top;const fsa=!!window.showSaveFilePicker&&!inFrame;
+ section('Encrypted data file (Google Drive)',`<p>Data is encrypted with your passphrase. Keep a copy of the file in Google Drive; Drive only ever sees scrambled data.</p>
+ ${fsa?`<p>Linked file: <b>${fileHandle?esc(fileHandle.name):'none'}</b> ${fileHandle?(filePerm?'<span class="ok">connected</span>':'<span class="err">not connected this session</span>'):''}</p>
+ <button class="s" id="lnk">${fileHandle?'Change linked file':'Link a file in my Drive folder'}</button> ${fileHandle&&!filePerm?'<button class="s" id="rc">Reconnect</button>':''}
+ <div class="muted">Pick a new file name inside your Google Drive folder on this PC (for example My Accounts\\accounts.enc.json). Every save then updates it and Drive syncs it. On a second PC, link the same file.</div>`:
+ (inFrame?'<div class="err">You are viewing this inside another app (a preview window). Saved data here is separate from the real file. Save accounts.html to your PC and open it by double-clicking, in Chrome or Edge, to link a Drive file.</div>':'')+'<div class="muted">This browser cannot write to a Drive folder directly. Use Chrome or Edge on the PC for automatic file sync. Here, use the download and open buttons below.</div>'}
+ <h3>Manual copy</h3><button class="p" id="b">Download encrypted copy</button> <span class="muted">Upload it to Drive yourself. Last: ${db.lastBackup?new Date(db.lastBackup).toLocaleString('en-IN'):'never'}</span>
+ <h3>Open an encrypted copy</h3><input type="file" id="rf" accept=".json,.enc"><div class="muted">Asks for the file's passphrase. Replaces what is in this browser now.</div>
+ <h3>Change passphrase</h3><div class="row"><input type="password" id="np" placeholder="New passphrase"><button class="s" id="cp" style="flex:0">Change</button></div>
+ <h3>Export</h3><button class="s" id="ex">All entries as CSV (not encrypted)</button>`);
+ const fl=async()=>{db.lastBackup=Date.now();save();};
+ $('#b').onclick=async()=>{await fl();dl('accounts-'+today()+'.enc.json',await encryptDB(db,ses),'application/json');render();};
+ if(fsa){$('#lnk').onclick=async()=>{try{
+   const h=await window.showSaveFilePicker({suggestedName:'accounts.enc.json',types:[{description:'Encrypted accounts',accept:{'application/json':['.json']}}]});
+   const ex=await (await h.getFile()).text();
+   if(ex.trim()){ if(!confirm('That file already has data. Use the data from it? (OK = load it, Cancel = overwrite it with this browser\'s data)')){}
+     else{const pw=prompt('Passphrase of that file');const r=await decryptDB(ex,pw);db=r.db;ses=r.ses;}}
+   fileHandle=h;await hset(h);filePerm=true;save();toast('Linked');go('backup');}catch(e){if(e.name!='AbortError')toast(e.message,1);}};
+  if(fileHandle&&!filePerm)$('#rc').onclick=async()=>{await filePermission(true);save();go('backup');};}
+ $('#rf').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=async()=>{try{
+   const t=r.result;let x;
+   if(JSON.parse(t).ct){const pw=prompt('Passphrase of this file');const d=await decryptDB(t,pw);x=d.db;}else x=JSON.parse(t);
+   if(!x.accounts||!x.vouchers)throw new Error('Not a valid backup');
+   if(confirm('Replace all current data with this file?')){db=x;save();go('home');}}catch(_){toast(_.message||'Not valid',1);}};r.readAsText(f);};
+ $('#cp').onclick=async()=>{const p=$('#np').value;if(p.length<6)return toast('At least 6 characters',1);ses=await newSession(p);save();toast('Passphrase changed. Use the new one next time.');};
+ $('#ex').onclick=()=>dl('entries.csv',csv([['Date','Type','No','Account','Debit','Credit','Narration','Ref'],...sortedV(db).flatMap(v=>v.lines.map(l=>[dmy(v.date),v.type,v.no,acct(db,l.acc).name,l.dr||'',l.cr||'',v.narr,v.ref]))]));
+}
+boot();
+if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+}
+</script></body></html>
